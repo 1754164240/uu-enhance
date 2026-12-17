@@ -4,11 +4,11 @@
 
 > **仅供学习与研究用途**：本项目为个人逆向研究项目，与网易无任何关联，未获官方授权。请勿用于商业用途、二次分发牟利或违反服务条款的场景。
 
-> **本 fork 的改动**：基于上游 [MiaM1ku/uu-enhance](https://github.com/MiaM1ku/uu-enhance) 的 v1.5.5，移除了 GameViewer 启动时的提示弹窗；版本号与安装器的更新检查已指向本 fork（`lastcyh/uu-enhance`）。
+> **本 fork 的改动**：基于上游 [lastcyh/uu-enhance](https://github.com/lastcyh/uu-enhance)（原上游 [MiaM1ku/uu-enhance](https://github.com/MiaM1ku/uu-enhance)），适配 GameViewer 4.51.0.7252，修复特征码多命中回退与 HKCU 注册表定位，并将版本号与安装器的更新检查指向本仓库（`1754164240/uu-enhance`）。
 
-[![Release](https://img.shields.io/github/v/release/lastcyh/uu-enhance?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/lastcyh/uu-enhance/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/lastcyh/uu-enhance/total?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/lastcyh/uu-enhance/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/lastcyh/uu-enhance/release.yml?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/lastcyh/uu-enhance/actions/workflows/release.yml)
+[![Release](https://img.shields.io/github/v/release/1754164240/uu-enhance?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/1754164240/uu-enhance/total?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/1754164240/uu-enhance/release.yml?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/actions/workflows/release.yml)
 [![LINUX DO](https://img.shields.io/badge/LINUX%20DO-%E7%A4%BE%E5%8C%BA-3B434E?style=flat-square&labelColor=24292F)](https://linux.do)
 
 ## 功能说明
@@ -45,7 +45,8 @@
 
 | GameViewer 版本 | 支持状态 |
 | --- | --- |
-| **4.50.0.6652** | 当前适配 |
+| **4.51.0.7252** | 当前适配 |
+| 4.50.0.6652 | 适配 |
 | 4.49.0.6162 | 适配（会员与权益解锁从此版本起支持） |
 | 4.42.1.2835 | 兼容（仅支持「被控期间仍可远控」） |
 | 4.40.1.2090 / 4.40.0.1780 | 兼容（仅支持「被控期间仍可远控」） |
@@ -56,13 +57,13 @@
 
 ### 方式一：一键安装器（推荐）
 
-1. 前往 [Releases](https://github.com/lastcyh/uu-enhance/releases) 下载最新版本的 `uu-enhance-installer-<版本>.exe`。
+1. 前往 [Releases](https://github.com/1754164240/uu-enhance/releases) 下载最新版本的 `uu-enhance-installer-<版本>.exe`。
 2. 双击运行安装器，程序会自动定位 GameViewer 安装目录并执行安装或卸载。
 3. 若 `version.dll` 正在被进程占用，安装器会列出占用进程并提供一键关闭与重启选项。
 
 ### 方式二：手动安装
 
-1. 从 [Releases](https://github.com/lastcyh/uu-enhance/releases) 下载 `version.dll`。
+1. 从 [Releases](https://github.com/1754164240/uu-enhance/releases) 下载 `version.dll`。
 2. 将 `version.dll` 放入 GameViewer 安装目录下的 `bin\` 文件夹（与 `GameViewer.exe` 同级）。
 3. 卸载时退出 GameViewer 并删除该 `version.dll` 即可。
 
@@ -128,7 +129,7 @@ cmake --build build --config Release
 
 ## 反馈与交流
 
-- 提交新版本适配需求或问题排查，请在 [Issues](https://github.com/lastcyh/uu-enhance/issues) 中附上 GameViewer 版本号（可在 `GameViewer.exe` 的「文件属性 → 详细信息」查看）以及 `C:\ProgramData\uu-enhance\uu-enhance.log` 中的相关日志片段。
+- 提交新版本适配需求或问题排查，请在 [Issues](https://github.com/1754164240/uu-enhance/issues) 中附上 GameViewer 版本号（可在 `GameViewer.exe` 的「文件属性 → 详细信息」查看）以及 `C:\ProgramData\uu-enhance\uu-enhance.log` 中的相关日志片段。
 - 欢迎在 [LINUX DO](https://linux.do) 社区交流使用体验与技术细节。
 
 ## License

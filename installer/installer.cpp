@@ -203,44 +203,66 @@ static void offerRestart(HWND hwnd, const std::wstring& bin) {
     }
 }
 
+static std::wstring stripRegPath(std::wstring s) {
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'"')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'"')) s.pop_back();
+    // DisplayIcon 可能带 ",0" 图标索引；UninstallString 可能带引号后参数
+    size_t comma = s.rfind(L',');
+    if (comma != std::wstring::npos && comma + 1 < s.size()) {
+        bool allDigits = true;
+        for (size_t i = comma + 1; i < s.size(); ++i)
+            if (s[i] < L'0' || s[i] > L'9') { allDigits = false; break; }
+        if (allDigits) s.erase(comma);
+    }
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'"')) s.pop_back();
+    return s;
+}
+
 static std::wstring fromRegistry() {
+    const HKEY hives[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
     const REGSAM views[] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
     const wchar_t* root = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-    for (REGSAM view : views) {
-        HKEY hRoot;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, root, 0, KEY_READ | view, &hRoot) != ERROR_SUCCESS)
-            continue;
-        wchar_t sub[256]; DWORD i = 0, len;
-        while (len = 256, RegEnumKeyExW(hRoot, i++, sub, &len, nullptr, nullptr, nullptr, nullptr)
-                         == ERROR_SUCCESS) {
-            HKEY hk;
-            if (RegOpenKeyExW(hRoot, sub, 0, KEY_READ | view, &hk) != ERROR_SUCCESS) continue;
-            auto readStr = [&](const wchar_t* name) -> std::wstring {
-                wchar_t v[MAX_PATH]; DWORD t, cb = sizeof(v);
-                if (RegQueryValueExW(hk, name, nullptr, &t, (LPBYTE)v, &cb) == ERROR_SUCCESS &&
-                    (t == REG_SZ || t == REG_EXPAND_SZ))
-                    return v;
-                return L"";
-            };
-            std::wstring name = readStr(L"DisplayName");
-            std::wstring lower = name;
-            for (auto& c : lower) c = (wchar_t)towlower(c);
-            bool match = !name.empty() &&
-                (lower.find(L"gameviewer") != std::wstring::npos ||
-                 name.find(L"网易UU") != std::wstring::npos ||
-                 name.find(L"UU远程") != std::wstring::npos);
-            if (match) {
-                std::wstring loc = readStr(L"InstallLocation");
-                std::wstring bin = normalizeBinDir(loc);
-                if (bin.empty()) {
-                    std::wstring icon = readStr(L"DisplayIcon");
-                    if (!icon.empty()) bin = normalizeBinDir(parentDir(icon));
+    for (HKEY hive : hives) {
+        for (REGSAM view : views) {
+            HKEY hRoot;
+            if (RegOpenKeyExW(hive, root, 0, KEY_READ | view, &hRoot) != ERROR_SUCCESS)
+                continue;
+            wchar_t sub[256]; DWORD i = 0, len;
+            while (len = 256, RegEnumKeyExW(hRoot, i++, sub, &len, nullptr, nullptr, nullptr, nullptr)
+                             == ERROR_SUCCESS) {
+                HKEY hk;
+                if (RegOpenKeyExW(hRoot, sub, 0, KEY_READ | view, &hk) != ERROR_SUCCESS) continue;
+                auto readStr = [&](const wchar_t* name) -> std::wstring {
+                    wchar_t v[MAX_PATH]; DWORD t, cb = sizeof(v);
+                    if (RegQueryValueExW(hk, name, nullptr, &t, (LPBYTE)v, &cb) == ERROR_SUCCESS &&
+                        (t == REG_SZ || t == REG_EXPAND_SZ))
+                        return v;
+                    return L"";
+                };
+                std::wstring name = readStr(L"DisplayName");
+                std::wstring lower = name;
+                for (auto& c : lower) c = (wchar_t)towlower(c);
+                bool match = !name.empty() &&
+                    (lower.find(L"gameviewer") != std::wstring::npos ||
+                     name.find(L"网易UU") != std::wstring::npos ||
+                     name.find(L"UU远程") != std::wstring::npos);
+                if (match) {
+                    std::wstring loc = stripRegPath(readStr(L"InstallLocation"));
+                    std::wstring bin = normalizeBinDir(loc);
+                    if (bin.empty()) {
+                        std::wstring icon = stripRegPath(readStr(L"DisplayIcon"));
+                        if (!icon.empty()) bin = normalizeBinDir(parentDir(icon));
+                    }
+                    if (bin.empty()) {
+                        std::wstring uninst = stripRegPath(readStr(L"UninstallString"));
+                        if (!uninst.empty()) bin = normalizeBinDir(parentDir(uninst));
+                    }
+                    if (!bin.empty()) { RegCloseKey(hk); RegCloseKey(hRoot); return bin; }
                 }
-                if (!bin.empty()) { RegCloseKey(hk); RegCloseKey(hRoot); return bin; }
+                RegCloseKey(hk);
             }
-            RegCloseKey(hk);
+            RegCloseKey(hRoot);
         }
-        RegCloseKey(hRoot);
     }
     return L"";
 }
@@ -292,7 +314,7 @@ static DWORD WINAPI checkUpdateThread(LPVOID param) {
     if (!con) { WinHttpCloseHandle(ses); return fail(); }
 
     HINTERNET req = WinHttpOpenRequest(con, L"GET",
-        L"/repos/lastcyh/uu-enhance/releases/latest",
+        L"/repos/" UURE_GITHUB_REPO_W L"/releases/latest",
         nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
         WINHTTP_FLAG_SECURE);
     if (!req) { WinHttpCloseHandle(con); WinHttpCloseHandle(ses); return fail(); }

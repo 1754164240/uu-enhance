@@ -53,7 +53,7 @@ GitHub 仓库地址也在这里（`UURE_GITHUB` / `UURE_GITHUB_W`），安装器
 
 ## 安装器更新检查
 
-安装器启动时在后台线程用 WinHTTP 请求 `https://api.github.com/repos/lastcyh/uu-enhance/releases/latest`，从返回的 JSON 里取 `tag_name` 字段，去掉 `v` 前缀后和内嵌的 `UURE_VERSION` 比较。如果 Release 版本更新，在底部链接栏显示"新版本 vX.Y.Z 可用"并指向 Release 页面。请求失败（没网、API 限流、仓库不存在）静默忽略。
+安装器启动时在后台线程用 WinHTTP 请求 `https://api.github.com/repos/1754164240/uu-enhance/releases/latest`，从返回的 JSON 里取 `tag_name` 字段，去掉 `v` 前缀后和内嵌的 `UURE_VERSION` 比较。如果 Release 版本更新，在底部链接栏显示"新版本 vX.Y.Z 可用"并指向 Release 页面。请求失败（没网、API 限流、仓库不存在）静默忽略。
 
 所以**发了 Release 就等于推送了更新通知**，不需要额外的更新服务器。
 
@@ -75,7 +75,7 @@ src/                       补丁本体
   features/                功能补丁与版本特征数据
     hooks.cpp              被控期间仍可远控：isControlled 窄绕过 + 设备卡片渲染 + 总装入口
     entitlement.cpp / .h   会员状态伪装 + 权益判定放行（画质/帧率/码率/中继/多通道）
-    offsets.h              4.50.0 / 4.49.0 / 4.42.1 / 4.40.1 / 4.40.0 的 RVA 与偏移表（只是快路径，
+    offsets.h              4.51.0 / 4.50.0 / 4.49.0 / 4.42.1 / 4.40.1 / 4.40.0 的 RVA 与偏移表（只是快路径，
                            实际以 signatures.h 校验为准）
     signatures.h           自动生成的特征码（scripts/gen_sigs.py emit 产出，勿手改）
 
@@ -149,7 +149,7 @@ token 受 DPAPI 保护（`CryptProtectData`），**绑当前用户+当前机器*
 
 ## 适配 GameViewer 新版本
 
-4.40 起只保留「被控期间仍可远控其他主机」。版本表在 `src/features/offsets.h`（当前支持 4.50.0.6652 / 4.49.0.6162 / 4.42.1.2835 / 4.40.1.2090 / 4.40.0.1780）。
+4.40 起只保留「被控期间仍可远控其他主机」。版本表在 `src/features/offsets.h`（当前支持 4.51.0.7252 / 4.50.0.6652 / 4.49.0.6162 / 4.42.1.2835 / 4.40.1.2090 / 4.40.0.1780）。
 
 ### 小版本更新：先跑特征码，别急着改表
 
