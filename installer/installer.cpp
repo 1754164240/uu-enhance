@@ -11,13 +11,17 @@
 
 // wParam: 0=已是最新 1=有新版本 2=检查失败
 #define WM_UPDATE_RESULT (WM_APP + 100)
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
 enum { UPD_LATEST = 0, UPD_AVAILABLE = 1, UPD_FAILED = 2, UPD_CHECKING = 3 };
 
-static constexpr int BANNER_H  = 68;
+// 以下均为 96 DPI 基准逻辑像素，实际布局通过 sx() 按当前显示器 DPI 缩放
+static constexpr int BANNER_H  = 70;
 static constexpr int MARGIN    = 20;
 static constexpr int CW        = 520;
 static constexpr int WIN_W     = CW + MARGIN * 2;
-static constexpr int WIN_H     = 420;
+static constexpr int WIN_H     = 428;
 
 static constexpr COLORREF CLR_BANNER     = RGB(24, 90, 188);
 static constexpr COLORREF CLR_BANNER_SUB = RGB(160, 195, 240);
@@ -25,10 +29,78 @@ static constexpr COLORREF CLR_GREEN      = RGB(22, 163, 74);
 static constexpr COLORREF CLR_GRAY       = RGB(120, 120, 120);
 
 static HWND  g_hwnd, g_path, g_log, g_state, g_pathHint, g_footer;
+static HWND  g_lblPath, g_lblState, g_lblLog, g_btnBrowse;
 static HWND  g_btnInstall, g_btnUninstall;
 static HFONT g_font, g_fontBold, g_fontTitle;
 static HBRUSH g_brushBanner;
+static UINT  g_dpi = 96;
 static std::wstring g_latestVer;
+
+static int sx(int px) { return MulDiv(px, (int)g_dpi, 96); }
+
+static UINT queryDpi(HWND hwnd) {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        if (hwnd) {
+            using Fn = UINT(WINAPI*)(HWND);
+            if (auto fn = (Fn)GetProcAddress(u32, "GetDpiForWindow")) {
+                UINT d = fn(hwnd);
+                if (d) return d;
+            }
+        }
+        using FnSys = UINT(WINAPI*)();
+        if (auto fn = (FnSys)GetProcAddress(u32, "GetDpiForSystem")) {
+            UINT d = fn();
+            if (d) return d;
+        }
+    }
+    HDC hdc = GetDC(hwnd);
+    UINT d = hdc ? (UINT)GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+    if (hdc) ReleaseDC(hwnd, hdc);
+    return d ? d : 96;
+}
+
+static void adjustWindowRectDpi(RECT* rc, DWORD style, DWORD exStyle, UINT dpi) {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        using Fn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+        if (auto fn = (Fn)GetProcAddress(u32, "AdjustWindowRectExForDpi")) {
+            if (fn(rc, style, FALSE, exStyle, dpi)) return;
+        }
+    }
+    AdjustWindowRectEx(rc, style, FALSE, exStyle);
+}
+
+static void createFonts(UINT dpi) {
+    if (g_font)      { DeleteObject(g_font);      g_font = nullptr; }
+    if (g_fontBold)  { DeleteObject(g_fontBold);  g_fontBold = nullptr; }
+    if (g_fontTitle) { DeleteObject(g_fontTitle); g_fontTitle = nullptr; }
+
+    NONCLIENTMETRICSW ncm{ sizeof(ncm) };
+    bool gotDpiMetrics = false;
+    if (HMODULE u32 = GetModuleHandleW(L"user32.dll")) {
+        using Fn = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+        if (auto fn = (Fn)GetProcAddress(u32, "SystemParametersInfoForDpi"))
+            gotDpiMetrics = fn(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi) != FALSE;
+    }
+    if (!gotDpiMetrics) {
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+        UINT sysDpi = queryDpi(nullptr);
+        if (sysDpi && sysDpi != dpi)
+            ncm.lfMessageFont.lfHeight = MulDiv(ncm.lfMessageFont.lfHeight, (int)dpi, (int)sysDpi);
+    }
+
+    g_font = CreateFontIndirectW(&ncm.lfMessageFont);
+
+    LOGFONTW lfBold = ncm.lfMessageFont;
+    lfBold.lfWeight = FW_SEMIBOLD;
+    g_fontBold = CreateFontIndirectW(&lfBold);
+
+    LOGFONTW lfTitle = ncm.lfMessageFont;
+    lfTitle.lfHeight = -MulDiv(20, (int)dpi, 96);
+    lfTitle.lfWeight = FW_BOLD;
+    g_fontTitle = CreateFontIndirectW(&lfTitle);
+}
 
 static void logln(const std::wstring& s) {
     int len = GetWindowTextLengthW(g_log);
@@ -549,60 +621,102 @@ static void doBrowse(HWND hwnd) {
 
 static void applyFont(HWND h) { SendMessageW(h, WM_SETFONT, (WPARAM)g_font, TRUE); }
 
+static void applyAllFonts(HWND hwnd) {
+    for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        applyFont(c);
+    if (g_state) SendMessageW(g_state, WM_SETFONT, (WPARAM)g_fontBold, TRUE);
+}
+
+static void layoutControls(HWND hwnd) {
+    (void)hwnd;
+    int y = BANNER_H + 18;
+    auto mv = [](HWND h, int x, int yy, int w, int hh) {
+        if (h) MoveWindow(h, sx(x), sx(yy), sx(w), sx(hh), TRUE);
+    };
+
+    mv(g_lblPath,      MARGIN, y, CW, 20);
+    y += 24;
+
+    mv(g_path,         MARGIN, y, CW - 88, 28);
+    mv(g_btnBrowse,    MARGIN + CW - 80, y, 80, 28);
+    y += 32;
+
+    mv(g_pathHint,     MARGIN, y, CW, 18);
+    y += 24;
+
+    mv(g_lblState,     MARGIN, y, 72, 22);
+    mv(g_state,        MARGIN + 76, y - 1, CW - 76, 24);
+    y += 34;
+
+    mv(g_btnInstall,   MARGIN, y, 130, 38);
+    mv(g_btnUninstall, MARGIN + 142, y, 100, 38);
+    y += 52;
+
+    mv(g_lblLog,       MARGIN, y, CW, 20);
+    y += 22;
+
+    mv(g_log,          MARGIN, y, CW, 104);
+    y += 114;
+
+    mv(g_footer,       MARGIN, y, CW, 22);
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
 
     case WM_CREATE: {
-        int y = BANNER_H + 20;
+        UINT winDpi = queryDpi(hwnd);
+        if (winDpi != g_dpi) {
+            g_dpi = winDpi;
+            createFonts(g_dpi);
+            RECT wr{ 0, 0, sx(WIN_W), sx(WIN_H) };
+            adjustWindowRectDpi(&wr, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE),
+                (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), g_dpi);
+            SetWindowPos(hwnd, nullptr, 0, 0,
+                wr.right - wr.left, wr.bottom - wr.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
 
-        CreateWindowExW(0, L"STATIC", L"安装目录",
-            WS_CHILD | WS_VISIBLE, MARGIN, y, CW, 18, hwnd, nullptr, nullptr, nullptr);
-        y += 22;
+        g_lblPath = CreateWindowExW(0, L"STATIC", L"安装目录",
+            WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd, nullptr, nullptr, nullptr);
 
         g_path = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-            MARGIN, y, CW - 80, 28, hwnd, (HMENU)ID_PATH, nullptr, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"浏览",
-            WS_CHILD | WS_VISIBLE, MARGIN + CW - 72, y, 72, 28,
+            0, 0, 0, 0, hwnd, (HMENU)ID_PATH, nullptr, nullptr);
+        g_btnBrowse = CreateWindowExW(0, L"BUTTON", L"浏览",
+            WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
             hwnd, (HMENU)ID_BROWSE, nullptr, nullptr);
-        y += 32;
 
         g_pathHint = CreateWindowExW(0, L"STATIC", L"",
-            WS_CHILD | WS_VISIBLE, MARGIN, y, CW, 16, hwnd, (HMENU)ID_PATH_HINT, nullptr, nullptr);
-        y += 26;
+            WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd, (HMENU)ID_PATH_HINT, nullptr, nullptr);
 
-        CreateWindowExW(0, L"STATIC", L"当前状态",
-            WS_CHILD | WS_VISIBLE, MARGIN, y, 60, 18, hwnd, nullptr, nullptr, nullptr);
+        g_lblState = CreateWindowExW(0, L"STATIC", L"当前状态",
+            WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0, 0, 0, hwnd, nullptr, nullptr, nullptr);
         g_state = CreateWindowExW(0, L"STATIC", L"  检测中...",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
-            MARGIN + 62, y - 2, CW - 62, 22, hwnd, (HMENU)ID_STATE, nullptr, nullptr);
-        y += 34;
+            0, 0, 0, 0, hwnd, (HMENU)ID_STATE, nullptr, nullptr);
 
         g_btnInstall = CreateWindowExW(0, L"BUTTON", L"安装",
             WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-            MARGIN, y, 130, 38, hwnd, (HMENU)ID_INSTALL, nullptr, nullptr);
+            0, 0, 0, 0, hwnd, (HMENU)ID_INSTALL, nullptr, nullptr);
         g_btnUninstall = CreateWindowExW(0, L"BUTTON", L"卸载",
             WS_CHILD | WS_VISIBLE,
-            MARGIN + 142, y, 100, 38, hwnd, (HMENU)ID_UNINSTALL, nullptr, nullptr);
-        y += 52;
+            0, 0, 0, 0, hwnd, (HMENU)ID_UNINSTALL, nullptr, nullptr);
 
-        CreateWindowExW(0, L"STATIC", L"日志",
-            WS_CHILD | WS_VISIBLE, MARGIN, y, CW, 16, hwnd, nullptr, nullptr, nullptr);
-        y += 18;
+        g_lblLog = CreateWindowExW(0, L"STATIC", L"日志",
+            WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd, nullptr, nullptr, nullptr);
         g_log = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-            MARGIN, y, CW, 100, hwnd, (HMENU)ID_LOG, nullptr, nullptr);
-        y += 108;
+            0, 0, 0, 0, hwnd, (HMENU)ID_LOG, nullptr, nullptr);
 
         g_footer = CreateWindowExW(0, L"SysLink",
             L"v" UURE_VERSION_W
             L"  <a href=\"" UURE_GITHUB_W L"\">GitHub</a>",
             WS_CHILD | WS_VISIBLE,
-            MARGIN, y, CW, 18, hwnd, (HMENU)ID_LINK, nullptr, nullptr);
+            0, 0, 0, 0, hwnd, (HMENU)ID_LINK, nullptr, nullptr);
 
-        for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
-            applyFont(c);
-        SendMessageW(g_state, WM_SETFONT, (WPARAM)g_fontBold, TRUE);
+        applyAllFonts(hwnd);
+        layoutControls(hwnd);
 
         std::wstring bin = autoDetect();
         if (bin.empty()) {
@@ -619,6 +733,23 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
 
+    case WM_DPICHANGED: {
+        g_dpi = HIWORD(w);
+        createFonts(g_dpi);
+        applyAllFonts(hwnd);
+        if (auto* rc = (const RECT*)l) {
+            RECT wr{ 0, 0, sx(WIN_W), sx(WIN_H) };
+            adjustWindowRectDpi(&wr, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE),
+                (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), g_dpi);
+            SetWindowPos(hwnd, nullptr, rc->left, rc->top,
+                wr.right - wr.left, wr.bottom - wr.top,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        layoutControls(hwnd);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        return 0;
+    }
+
     case WM_UPDATE_RESULT: {
         int st = (int)w;
         if (st == UPD_AVAILABLE) logln(L"发现新版本 v" + g_latestVer + L"，可到 GitHub 下载");
@@ -629,20 +760,22 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc{ 0, 0, WIN_W + 100, BANNER_H };
+        RECT cr{};
+        GetClientRect(hwnd, &cr);
+        RECT rc{ 0, 0, cr.right, sx(BANNER_H) };
         FillRect(hdc, &rc, g_brushBanner);
 
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, RGB(255, 255, 255));
         SelectObject(hdc, g_fontTitle);
-        RECT rtTitle{ MARGIN, 14, WIN_W, 44 };
-        DrawTextW(hdc, L"UU远程增强", -1, &rtTitle, DT_SINGLELINE | DT_NOPREFIX);
+        RECT rtTitle{ sx(MARGIN), sx(12), cr.right - sx(MARGIN), sx(40) };
+        DrawTextW(hdc, L"UU远程增强", -1, &rtTitle, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
         SetTextColor(hdc, CLR_BANNER_SUB);
         SelectObject(hdc, g_font);
-        RECT rtSub{ MARGIN, 42, WIN_W, 60 };
+        RECT rtSub{ sx(MARGIN), sx(42), cr.right - sx(MARGIN), sx(62) };
         DrawTextW(hdc, L"被控期间仍可远控  ·  一键安装器", -1, &rtSub,
-                  DT_SINGLELINE | DT_NOPREFIX);
+                  DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
         EndPaint(hwnd, &ps);
         return 0;
@@ -689,6 +822,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     }
 
     case WM_DESTROY:
+        if (g_font)        { DeleteObject(g_font);        g_font = nullptr; }
+        if (g_fontBold)    { DeleteObject(g_fontBold);    g_fontBold = nullptr; }
+        if (g_fontTitle)   { DeleteObject(g_fontTitle);   g_fontTitle = nullptr; }
+        if (g_brushBanner) { DeleteObject(g_brushBanner); g_brushBanner = nullptr; }
         PostQuitMessage(0);
         return 0;
     }
@@ -700,19 +837,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nShow) {
     InitCommonControlsEx(&icc);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-    NONCLIENTMETRICSW ncm{ sizeof(ncm) };
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
-    g_font = CreateFontIndirectW(&ncm.lfMessageFont);
-
-    LOGFONTW lfBold = ncm.lfMessageFont;
-    lfBold.lfWeight = FW_SEMIBOLD;
-    g_fontBold = CreateFontIndirectW(&lfBold);
-
-    LOGFONTW lfTitle = ncm.lfMessageFont;
-    lfTitle.lfHeight = -20;
-    lfTitle.lfWeight = FW_BOLD;
-    g_fontTitle = CreateFontIndirectW(&lfTitle);
-
+    g_dpi = queryDpi(nullptr);
+    createFonts(g_dpi);
     g_brushBanner = CreateSolidBrush(CLR_BANNER);
 
     WNDCLASSEXW wc{ sizeof(wc) };
@@ -724,14 +850,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nShow) {
     wc.hIcon = LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    RECT wr{ 0, 0, WIN_W, WIN_H };
-    AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT wr{ 0, 0, sx(WIN_W), sx(WIN_H) };
+    adjustWindowRectDpi(&wr, style, 0, g_dpi);
     int cw = wr.right - wr.left, ch = wr.bottom - wr.top;
     int x = (GetSystemMetrics(SM_CXSCREEN) - cw) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - ch) / 2;
     g_hwnd = CreateWindowExW(0, wc.lpszClassName,
         L"UU远程增强",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+        style,
         x, y, cw, ch, nullptr, nullptr, hInst, nullptr);
     ShowWindow(g_hwnd, nShow);
     UpdateWindow(g_hwnd);
