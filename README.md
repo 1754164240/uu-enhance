@@ -4,7 +4,7 @@
 
 > **仅供学习与研究用途**：本项目为个人逆向研究项目，与网易无任何关联，未获官方授权。请勿用于商业用途、二次分发牟利或违反服务条款的场景。
 
-> **本 fork 的改动**：基于上游 [lastcyh/uu-enhance](https://github.com/lastcyh/uu-enhance)（原上游 [MiaM1ku/uu-enhance](https://github.com/MiaM1ku/uu-enhance)），适配 GameViewer 4.51.0.7252，修复特征码多命中回退与 HKCU 注册表定位，并将版本号与安装器的更新检查指向本仓库（`1754164240/uu-enhance`）。
+> **本 fork 的改动**：基于上游 [lastcyh/uu-enhance](https://github.com/lastcyh/uu-enhance)（原上游 [MiaM1ku/uu-enhance](https://github.com/MiaM1ku/uu-enhance)），适配 GameViewer 4.52.0.7792 / 4.51.0.7252，修复特征码多命中回退、HKCU 注册表定位与高 DPI 缩放，并将版本号与安装器的更新检查指向本仓库（`1754164240/uu-enhance`）。
 
 [![Release](https://img.shields.io/github/v/release/1754164240/uu-enhance?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/1754164240/uu-enhance/total?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/releases)
@@ -45,7 +45,8 @@
 
 | GameViewer 版本 | 支持状态 |
 | --- | --- |
-| **4.51.0.7252** | 当前适配 |
+| **4.52.0.7792** | 当前适配 |
+| 4.51.0.7252 | 适配 |
 | 4.50.0.6652 | 适配 |
 | 4.49.0.6162 | 适配（会员与权益解锁从此版本起支持） |
 | 4.42.1.2835 | 兼容（仅支持「被控期间仍可远控」） |
