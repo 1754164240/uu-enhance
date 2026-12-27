@@ -4,7 +4,7 @@
 
 > **仅供学习与研究用途**：本项目为个人逆向研究项目，与网易无任何关联，未获官方授权。请勿用于商业用途、二次分发牟利或违反服务条款的场景。
 
-> **本 fork 的改动**：基于上游 [lastcyh/uu-enhance](https://github.com/lastcyh/uu-enhance)（原上游 [MiaM1ku/uu-enhance](https://github.com/MiaM1ku/uu-enhance)），适配 GameViewer 4.52.0.7792 / 4.51.0.7252，修复特征码多命中回退、HKCU 注册表定位与高 DPI 缩放，并将版本号与安装器的更新检查指向本仓库（`1754164240/uu-enhance`）。
+> **本 fork 的改动**：基于上游 [lastcyh/uu-enhance](https://github.com/lastcyh/uu-enhance)（原上游 [MiaM1ku/uu-enhance](https://github.com/MiaM1ku/uu-enhance)），适配 GameViewer 4.53.0.8416 / 4.52.0.7792 / 4.51.0.7252，修复特征码多命中回退、HKCU 注册表定位与高 DPI 缩放，并将版本号与安装器的更新检查指向本仓库（`1754164240/uu-enhance`）。
 
 [![Release](https://img.shields.io/github/v/release/1754164240/uu-enhance?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/1754164240/uu-enhance/total?style=flat-square&labelColor=24292F&color=3B434E)](https://github.com/1754164240/uu-enhance/releases)
@@ -21,34 +21,21 @@
 
 实现约束：仅对「提交连接 / 发起远控保护」两处判定返回未受控状态，其余调用点保持真实状态；界面渲染钩子仅在 `render` 执行期间临时修改标志，返回后立即恢复。
 
-### 2. 本地会员状态伪装与权益判定放行（4.49.0.6162 起）
-
-在本地内存中将当前账号视为全球会员（有效期至 `2099-12-31`），并将客户端本地权益判定统一放行：
-
-| 权益标识 | 本地效果 |
-| --- | --- |
-| `screen_quality` | 解锁 1080p / 2K / 蓝光画质选项 |
-| `screen_refresh_rate` | 解除 30fps 帧率上限 |
-| `screen_custom_bitrate` | 开放自定义码率（受服务端上限约束） |
-| `relay_connection` | 放行中继服务器选项 |
-| `multi_window` / `viewing_mode` / `port_mapping` / `keymapping` / `screen_wall` / `screensaver` 等 | 放行其余共 23 项本地 feature 判定 |
-
-实现方式：在 `user_info_query` 回调落地后原地覆写会员字段（`member_type`、`member_status`、`member_expired_at` 等），并将画质、帧率、码率及通用 feature 四类本地判定结果改写为 `allowed`。补丁不修改网络请求，也不伪造登录态。
-
 ## 作用边界与已知限制
 
-- **仅修改本机内存与本地判定**：补丁不拦截或伪造服务端协议。服务端下发的权益快照或对端返回的拒绝结果仍按原样生效。
-- **局部受服务端约束的功能**：画质、帧率与码率由本机客户端决策，本地放行后可直接生效；中继节点分配若由服务端策略控制，则以服务端为准。
-- **暂不可用的功能**：多主控（`multi_channel`）与跨境 / 全球远控（`international_connect`）暂不可用。这两项的校验发生在创建房间阶段，服务端在分配对端或中继地址前直接返回拒绝（`peer_state unavailable`，`reject_reason=2/3`），客户端本地无可用判定点。如需使用这两项功能，请通过官方渠道开通。
+- **仅作用于客户端本地**：补丁不拦截、伪造或修改网络协议；服务端或对端返回的结果仍按原样生效。
+- **依赖服务端策略的能力以服务端为准**：不同账号、网络环境或对端版本下，部分能力可能由服务端限制，本地适配不会改变服务端决策。
+- **按版本适配**：仅对已列入支持表且通过布局守卫、特征码校验的客户端版本安装钩子；未知版本会尝试特征码定位，定位不全时自动放弃。
 
 ## 支持版本
 
 | GameViewer 版本 | 支持状态 |
 | --- | --- |
-| **4.52.0.7792** | 当前适配 |
+| **4.53.0.8416** | 当前适配 |
+| 4.52.0.7792 | 适配 |
 | 4.51.0.7252 | 适配 |
 | 4.50.0.6652 | 适配 |
-| 4.49.0.6162 | 适配（会员与权益解锁从此版本起支持） |
+| 4.49.0.6162 | 适配 |
 | 4.42.1.2835 | 兼容（仅支持「被控期间仍可远控」） |
 | 4.40.1.2090 / 4.40.0.1780 | 兼容（仅支持「被控期间仍可远控」） |
 
@@ -70,15 +57,7 @@
 
 ## 配置说明
 
-补丁无图形设置界面。首次运行 GameViewer 时，程序会在 `%ProgramData%\uu-enhance\uu-enhance.ini` 生成默认配置文件：
-
-```ini
-[general]
-unlock_member=1        ; 会员状态伪装（1=开启，0=关闭）
-bypass_entitlement=1   ; 权益判定放行（1=开启，0=关闭）
-```
-
-修改配置后需重启 GameViewer 生效（其中会员状态字段在切换账号或重新登录后刷新）。
+补丁无图形设置界面。首次运行 GameViewer 时，程序会在 `%ProgramData%\uu-enhance\uu-enhance.ini` 生成默认配置文件，并将实际路径写入运行日志。修改配置后需重启 GameViewer 生效。
 
 ## 日志与排查
 
@@ -103,7 +82,7 @@ uu-enhance/
 │   ├── app.rc               # DLL VERSIONINFO 资源
 │   ├── core/                # DLL 入口、version.dll 代理、配置与日志
 │   ├── hook/                # MinHook 封装、PE 解析与特征码定位
-│   └── features/            # 远控与权益补丁实现、版本偏移与特征码数据
+│   └── features/            # 远控与本地接口适配实现、版本偏移与特征码数据
 ├── vendor/minhook/          # MinHook 第三方库源码
 ├── CLAUDE.md                # 开发与逆向维护指南
 ├── CMakeLists.txt           # CMake 构建配置

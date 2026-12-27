@@ -66,7 +66,7 @@ src/                       补丁本体
   core/                    入口、代理、配置与日志
     dllmain.cpp            入口：代理转发 + 后台线程
     proxy.cpp              version.dll 17 个导出转发
-    config.cpp / .h        ini 读写（unlock_member / bypass_entitlement，无 UI，首次运行写出默认值）
+    config.cpp / .h        ini 读写（无 UI，首次运行写出默认值）
     log.h                  uu_log：OutputDebugString + %ProgramData%\uu-enhance\uu-enhance.log（4MB 自动清）
   hook/                    钩子框架、PE 解析与特征码扫描
     hookset.cpp / .h       MinHook 封装与批量安装
@@ -74,8 +74,8 @@ src/                       补丁本体
     sig.cpp / .h           特征码扫描（.text 里定位函数入口，小版本更新靠它，不用改版本表）
   features/                功能补丁与版本特征数据
     hooks.cpp              被控期间仍可远控：isControlled 窄绕过 + 设备卡片渲染 + 总装入口
-    entitlement.cpp / .h   会员状态伪装 + 权益判定放行（画质/帧率/码率/中继/多通道）
-    offsets.h              4.52.0 / 4.51.0 / 4.50.0 / 4.49.0 / 4.42.1 / 4.40.1 / 4.40.0 的 RVA 与偏移表（只是快路径，
+    entitlement.cpp / .h   4.49+ 本地状态与能力判定接口适配
+    offsets.h              4.53.0 / 4.52.0 / 4.51.0 / 4.50.0 / 4.49.0 / 4.42.1 / 4.40.1 / 4.40.0 的 RVA 与偏移表（只是快路径，
                            实际以 signatures.h 校验为准）
     signatures.h           自动生成的特征码（scripts/gen_sigs.py emit 产出，勿手改）
 
@@ -92,64 +92,20 @@ scripts/
 vendor/minhook/            MinHook 源码
 ```
 
-## 会员 / 权益解锁（src/features/entitlement.cpp）
+## 4.49+ 本地状态与能力接口适配（src/features/entitlement.cpp）
 
-4.49.0 起客户端有两套权益体系：`login_model`（会员档位）和 `user_entitlement_model`
-（23 项 feature 快照，RVA `0x4198EF0` 起的 24 字节表：`{u32 feature, char* key, u64 max}`）。
-本模块在**本地**把免费账号当成「全球会员，有效期 2099-12-31」，并把权益判定钉成 allowed。
+4.49.0 起客户端在账号模型与能力判定接口上使用了新的对象布局和返回结构。相关适配位于 `src/features/entitlement.cpp`，由 `hooks.cpp::install_hooks` 通过 `entitlement::install(base, E, rec)` 统一安装；每项钩子先按 `ver::kEnt` 的快路径 RVA 校验，失配时回退到 `signatures.h` 重新定位。
 
-会员字段在 login_model 对象 +0x800 起那块结构里（由 `user_info_query` 回调 `0x9332A0` 整体写入）：
+- 版本相关的 RVA、字段偏移和 16 字节判定结构以 `src/features/offsets.h` 的版本注释为准；新增版本时沿用“先跑特征码、再反汇编核验不变量”的流程。
+- 该模块只处理客户端本地状态和本地判定，不修改网络请求；服务端或对端返回的结果仍按原样生效。
+- 配置由 `cfg::load()` 从 `%ProgramData%\uu-enhance\uu-enhance.ini` 读取；首次运行会写出默认值并把路径记入日志。模块没有图形设置界面，运行期修改配置后需重启 GameViewer。
+- 调试时优先检查日志中的 `GameViewer version=`、各钩子的 `(rva)`/`sig` 来源以及 `install_hooks done`。某一组接口定位失败时，对应钩子会被跳过，不影响已成功安装的核心钩子。
 
-| 偏移 | 类型 | 含义 |
-| --- | --- | --- |
-| `+0x868` | qword | `member_expired_at`（有效期，秒/毫秒自适应） |
-| `+0x7F0` | qword | 同一份有效期的镜像（apply 里同源写入） |
-| `+0x870` | dword | `member_type` 0=免费 1=个人 2=全球 |
-| `+0x874` | dword | `member_status` 0~3，3=过期 |
-| `+0x8B4` | byte | `has_member_info` |
-
-hook 点（全部在 `ver::kEnt` 里，只有 4.49.0.6162 填了值）：
-
-| RVA | 函数 | 处理 |
-| --- | --- | --- |
-| `0x9332A0` | `user_info_query` 落地 | 调完原函数后覆写上面五个字段 |
-| `0x932610` | `member_type()` | 直接返回 2 |
-| `0x9325F0` | `display_status()` | 直接返回 1 |
-| `0x933CD0` | `is_member()` | 返回 true |
-| `0x933CF0` | `is_expired()`（status==3） | 返回 false |
-| `0x110CB90` | `screen_quality_entitlement(out,model,quality,ctx)` | 判定改 allowed |
-| `0x110CE90` | `screen_refresh_rate_entitlement(out,model,fps,ctx)` | 判定改 allowed |
-| `0x110BC50` | `screen_custom_bitrate_entitlement(out,model,mbps)` | 判定改 allowed |
-| `0x0D189D0` | `feature_enabled_entitlement(out,rule,feature,ctx)` | 判定改 allowed（覆盖 23 项：中继、多通道、观看模式…） |
-| `0x110DE70` | `screen_refresh_rate_limit(rule,fps,ctx)` | 返回请求帧率（不降级） |
-| `0x110C390` | `screen_custom_bitrate_limit(rule,service_mbps,ctx)` | 返回服务端上限（不吃会员上限） |
-
-判定结构固定 16 字节：`+0 allowed(u8) +4 code(u32) +8 has_value(u8) +12 block_reason(u32)`；
-允许分支由 `0x140D186D0` 写、拒绝分支由 `0x140D18D50` 写，两边同布局，所以直接改 `+0/+8/+12` 就行。
-
-画质/帧率的「上限收敛」不用单独 hook：`screen_quality_limit(0x110D9D0)`、
-`screen_refresh_rate_limit(0x110DE70)` 在判定为 allowed 时会自己走 unchanged 分支
-（`if (*decision != 0 || rule+96 == 0) return requested;`）。
-
-**作用边界**：本模块只改本地模型与本地判定。连接握手时客户端会把权益快照
-塞进 `ConnectOptions.entitlement_data`（`streamer_controller_wrapper`，`0x965250` 里
-`[session_params+0xA0]` 拷进 pb），对端/信令按收到的快照判 `peer_state unavailable`
-（`reject_reason=2` → feature 14 multi_channel、`3` → feature 13 international_connect）。
-那条路径由对端决定，本地不能单方面改；要动就得伪造 attach 的那份 pb 表。
-
-两个开关在 `%ProgramData%\uu-enhance\uu-enhance.ini`（**没有界面**：v1.3.2 起托盘不再启动，
-v1.5.3 把 `tray.cpp` / `update.cpp` / `session.h` 连同 `debug_snapshot` 一并删了，别再找它们）：
-`unlock_member` 控制会员字段伪装（切账号/重登后生效）、`bypass_entitlement` 控制权益判定（下次启动生效）。
-`cfg::load()` 首次运行会写出默认值，并把 ini 路径打进日志，方便用户直接改。
-
-**登录态存哪**：不在 UI 进程。`GameViewerServer.exe` 的 `user_info.ini`（键 `token`/`token_v2`/`userId`/
-`userId_v2`/`deviceId`/`deviceId_v2`，段名多为 `[General]`），路径运行期用 `SHGetKnownFolderPath` 拼，
-不是写死的字符串。UI 侧注册表只存 `HKCU\Software\Netease\GameViewer\login\userPhone`（自动填充用）。
-token 受 DPAPI 保护（`CryptProtectData`），**绑当前用户+当前机器**，拷到别的机器解不开。
+**登录态位置**：不在 UI 进程。`GameViewerServer.exe` 的 `user_info.ini`（键 `token`/`token_v2`/`userId`/`userId_v2`/`deviceId`/`deviceId_v2`，段名多为 `[General]`）保存本地登录信息；路径在运行期由 `SHGetKnownFolderPath` 拼接，不是写死的字符串。UI 侧注册表只保存 `HKCU\Software\Netease\GameViewer\login\userPhone` 用于自动填充。token 受 DPAPI 保护（`CryptProtectData`），绑定当前用户与当前机器。
 
 ## 适配 GameViewer 新版本
 
-4.40 起只保留「被控期间仍可远控其他主机」。版本表在 `src/features/offsets.h`（当前支持 4.52.0.7792 / 4.51.0.7252 / 4.50.0.6652 / 4.49.0.6162 / 4.42.1.2835 / 4.40.1.2090 / 4.40.0.1780）。
+4.40 起只保留「被控期间仍可远控其他主机」。版本表在 `src/features/offsets.h`（当前支持 4.53.0.8416 / 4.52.0.7792 / 4.51.0.7252 / 4.50.0.6652 / 4.49.0.6162 / 4.42.1.2835 / 4.40.1.2090 / 4.40.0.1780）。
 
 ### 小版本更新：先跑特征码，别急着改表
 
@@ -168,8 +124,8 @@ python scripts/gen_sigs.py emit --a old.exe --b new.exe -o src/features/signatur
 
 `emit` 的规则：保留全部定值字节；`call/jmp` 的相对位移、绝对地址 `[140xxxxx]`、RIP 相对 `[rip+x]`
 通配成 `??`（这些字节每次重链接都变，数据段一挪全废）。每个模式要求「定值 >= 32 字节 + 唯一命中」。
-`kMemberApply` 会命中两处（MSVC 的 ICF 把两个同码函数折叠了），运行时按「离 `kMemberType` 最近」取，
-这个距离在 4.49.0 和 4.50.0 都是 `0xC90`，跟着走就对了。
+某些模式会因 MSVC 的 ICF 在多个同码函数上命中两处；运行时按 `preferAbs` 取离关联函数最近的候选。
+新增版本时要确认该关联距离没有变化（当前版本的候选关系记录在 `offsets.h` 注释中）。
 
 真改了代码的情况（`check` 报 MISS）：仍按下面第 1~4 步用 IDA 重新定位，然后 `emit` 重新生成，
 把新版本追加进 `kVer` / `kEnt`（可选，纯为省扫描时间），最后重新构建发版。

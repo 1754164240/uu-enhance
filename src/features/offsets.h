@@ -6,6 +6,15 @@ namespace ver {
 
 // 4.40 只保留「被控期间仍可远控其他主机」。观看/仅浏览走官方能力。
 
+// 4.53.0.8416 定位（SizeOfImage=0x4DA5000）：现有 16 条特征码全部唯一命中；
+//   逐项反汇编核验关键不变量通过，钩子逻辑无需改动：
+//   - HomePageContent 次虚表槽 +0xF0 @ 0x41CC5D8 -> thunk 0xCA4BE -> isControlled 0x2F6F90（[rcx+0x10A]）
+//   - dispatcher 0x3004B0（call [rax+0F0h] 仍在 +0x47，返回地址 = 0x3004FD）
+//   - DeviceDesktopScene::render 0x42DBF0（入口读 +0x60/+0x8C；下游 0x425870 仍读
+//     +0x68/+0x69/+0x6A，+0xD8/+0xE0 工具数组步长仍为 12；0x400B00 仍读 +0x8D/+0x8E）
+//   - DesktopButton setEnabled 0x72C5C0，DeviceDetailPresenter::isToolEnabled 0xB7EF80
+//   - login_model 会员字段偏移（+0x7F0/+0x868/+0x870/+0x874/+0x8B4）未变，memberApply 距 memberType 仍为 0xC90
+//   - 16 字节 Decision 布局（+0/+4/+8/+12）未变（allow @ 0xD4D0A0 / deny @ 0xD4D230 / fallback @ 0xD4D720）
 // 4.52.0.7792 定位（SizeOfImage=0x4D98000）：16 个钩子函数与 4.51.0/4.50.0/4.49.0 代码等价，
 //   全部通过 scripts/gen_sigs.py 唯一命中，且逐项反汇编核验通过：
 //   - HomePageContent 次虚表（this+0x30）@ 0x41C24E8，槽 +0xF0 -> thunk 0xCA423 -> isControlled 0x2F6E80（[rcx+0x10A]）
@@ -92,6 +101,8 @@ struct VerSet {
 };
 
 inline const VerSet kVer[] = {
+    // GameViewer 4.53.0.8416  SizeOfImage=0x4DA5000
+    { L"4.53.0.8416", 0x2F6F90, 0x3004FD, 0x3004FD, 0x42DBF0, 0x69, 0x6a, 0x8c, 0, 0x8d, 0xd8, 12, 0x72C5C0, 0xB7EF80, 0x4DA5000 },
     // GameViewer 4.52.0.7792  SizeOfImage=0x4D98000
     { L"4.52.0.7792", 0x2F6E80, 0x3003ED, 0x3003ED, 0x42B020, 0x69, 0x6a, 0x8c, 0, 0x8d, 0xd8, 12, 0x726270, 0xB77B20, 0x4D98000 },
     // GameViewer 4.51.0.7252  SizeOfImage=0x4C9B000
@@ -151,6 +162,11 @@ struct EntSet {
 };
 
 inline const EntSet kEnt[] = {
+    // GameViewer 4.53.0.8416  SizeOfImage=0x4DA5000
+    { L"4.53.0.8416",
+      0x9549B0, 0x953D20, 0x953D00, 0x9553E0, 0x955400,
+      0x1183530, 0x1183830, 0x11825F0, 0xD4D3A0, 0x1184810, 0x1182D30,
+      0x4DA5000 },
     // GameViewer 4.52.0.7792  SizeOfImage=0x4D98000
     { L"4.52.0.7792",
       0x94D550, 0x94C8C0, 0x94C8A0, 0x94DF80, 0x94DFA0,
