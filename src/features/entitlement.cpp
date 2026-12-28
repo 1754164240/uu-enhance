@@ -12,7 +12,10 @@
 // 所以「对端拒绝」这一类限制不在本模块作用域内（见 CLAUDE.md 的说明）。
 #include <windows.h>
 #include <cstdint>
+#include <cstring>
 #include <atomic>
+#include <string>
+#include <string_view>
 #include "MinHook.h"
 #include "features/offsets.h"
 #include "hook/hookset.h"
@@ -148,6 +151,196 @@ int __fastcall h_bitrateLimit(void* rule, int serviceMbps, void* ctx) {
     return o_bitrateLimit ? o_bitrateLimit(rule, serviceMbps, ctx) : serviceMbps;
 }
 
+// isCustomScreensaverAllowed(access_result) -> bool
+using fn_screensaver_custom_t = bool(__fastcall*)(const void*);
+fn_screensaver_custom_t o_screensaverCustom = nullptr;
+bool __fastcall h_screensaverCustom(const void* accessResult) {
+    if (ent_on()) return true;
+    return o_screensaverCustom ? o_screensaverCustom(accessResult) : false;
+}
+
+// isPresetScreensaverAllowed(access_result, preset_id_view) -> bool
+using fn_screensaver_preset_t = bool(__fastcall*)(const void*, const void*);
+fn_screensaver_preset_t o_screensaverPreset = nullptr;
+bool __fastcall h_screensaverPreset(const void* accessResult, const void* presetIdView) {
+    if (ent_on()) return true;
+    return o_screensaverPreset ? o_screensaverPreset(accessResult, presetIdView) : false;
+}
+
+// ---- user_entitlement_model.cpp (sync snapshot -> 被控端) -----------------
+
+// MSVC x64 std::string 布局（只读视图，写回一律走目标进程自己的 assign，避免跨 CRT 堆释放崩溃）
+struct MsvcString {
+    union {
+        char  buf[16];
+        char* ptr;
+    };
+    size_t size;
+    size_t cap;
+    const char* data() const { return cap > 15 ? ptr : buf; }
+};
+static_assert(sizeof(MsvcString) == 32, "MSVC x64 std::string must be 32 bytes");
+
+constexpr std::string_view kUnlockedScreensaverJson =
+    "{\"periods\":[{\"grant_type\":1,\"limit\":{\"allow_custom\":true,\"preset_ids\":null}}]}";
+
+inline void skip_ws(std::string_view s, size_t& i) {
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+}
+
+bool skip_json_string(std::string_view s, size_t& i) {
+    if (i >= s.size() || s[i] != '"') return false;
+    ++i;
+    while (i < s.size()) {
+        const char c = s[i++];
+        if (c == '\\') {
+            if (i >= s.size()) return false;
+            ++i;
+        } else if (c == '"') {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool skip_json_value(std::string_view s, size_t& i) {
+    skip_ws(s, i);
+    if (i >= s.size()) return false;
+    const char c = s[i];
+    if (c == '"') return skip_json_string(s, i);
+    if (c == '{' || c == '[') {
+        int depth = 0;
+        while (i < s.size()) {
+            const char ch = s[i];
+            if (ch == '"') {
+                if (!skip_json_string(s, i)) return false;
+                continue;
+            }
+            if (ch == '{' || ch == '[') ++depth;
+            else if (ch == '}' || ch == ']') {
+                if (--depth == 0) { ++i; return true; }
+            }
+            ++i;
+        }
+        return false;
+    }
+    const size_t start = i;
+    while (i < s.size()) {
+        const char ch = s[i];
+        if (ch == ',' || ch == '}' || ch == ']' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') break;
+        ++i;
+    }
+    return i > start;
+}
+
+// 仅改写顶层 "features" 对象下的 "screensaver" 条目，保持其余全部字段与结构原样不变。
+bool patch_screensaver_sync_json(std::string_view in, std::string& out) {
+    size_t i = 0;
+    skip_ws(in, i);
+    if (i >= in.size() || in[i] != '{') return false;
+    ++i;
+    while (i < in.size()) {
+        skip_ws(in, i);
+        if (i >= in.size() || in[i] == '}') return false;
+        const size_t keyStart = i;
+        if (!skip_json_string(in, i)) return false;
+        const std::string_view key = in.substr(keyStart + 1, i - keyStart - 2);
+        skip_ws(in, i);
+        if (i >= in.size() || in[i] != ':') return false;
+        ++i;
+        skip_ws(in, i);
+
+        if (key == "features") {
+            if (i >= in.size() || in[i] != '{') return false;
+            ++i;
+            bool hasAny = false;
+            while (i < in.size()) {
+                skip_ws(in, i);
+                if (i >= in.size()) return false;
+                if (in[i] == '}') {
+                    // "features" 里原本没有 "screensaver"，在右花括号前插入
+                    out.reserve(in.size() + kUnlockedScreensaverJson.size() + 20);
+                    out.assign(in.data(), i);
+                    if (hasAny) out.push_back(',');
+                    out.append("\"screensaver\":");
+                    out.append(kUnlockedScreensaverJson);
+                    out.append(in.data() + i, in.size() - i);
+                    return true;
+                }
+                const size_t fkStart = i;
+                if (!skip_json_string(in, i)) return false;
+                const std::string_view fkey = in.substr(fkStart + 1, i - fkStart - 2);
+                skip_ws(in, i);
+                if (i >= in.size() || in[i] != ':') return false;
+                ++i;
+                skip_ws(in, i);
+                const size_t valStart = i;
+                if (!skip_json_value(in, i)) return false;
+                const size_t valEnd = i;
+                if (fkey == "screensaver") {
+                    out.reserve(in.size() - (valEnd - valStart) + kUnlockedScreensaverJson.size());
+                    out.assign(in.data(), valStart);
+                    out.append(kUnlockedScreensaverJson);
+                    out.append(in.data() + valEnd, in.size() - valEnd);
+                    return true;
+                }
+                hasAny = true;
+                skip_ws(in, i);
+                if (i < in.size() && in[i] == ',') { ++i; continue; }
+                if (i < in.size() && in[i] == '}') continue;
+                return false;
+            }
+            return false;
+        }
+
+        if (!skip_json_value(in, i)) return false;
+        skip_ws(in, i);
+        if (i < in.size() && in[i] == ',') { ++i; continue; }
+        return false;
+    }
+    return false;
+}
+
+using fn_str_assign_t = void*(__fastcall*)(void*, const char*, size_t);
+fn_str_assign_t g_gvStrAssign = nullptr;
+
+// 从 buildSyncSnapshot 函数体内的 `mov rdx, rdi; mov rcx, rbx; call std::string::assign`
+// 提取目标进程自己的 std::string::assign 地址（避免跨 CRT 分配/释放）。
+fn_str_assign_t resolve_gv_str_assign(const unsigned char* fn) {
+    static constexpr unsigned char kPat[7] = { 0x48, 0x8B, 0xD7, 0x48, 0x8B, 0xCB, 0xE8 };
+    for (size_t off = 0x70; off + 11 <= 0xF0; ++off) {
+        if (std::memcmp(fn + off, kPat, sizeof(kPat)) == 0) {
+            int32_t rel = 0;
+            std::memcpy(&rel, fn + off + 7, sizeof(rel));
+            return reinterpret_cast<fn_str_assign_t>(
+                const_cast<unsigned char*>(fn + off + 11 + rel));
+        }
+    }
+    return nullptr;
+}
+
+using fn_build_sync_snapshot_t = void*(__fastcall*)(void*, void*);
+fn_build_sync_snapshot_t o_buildSyncSnapshot = nullptr;
+std::atomic<bool> g_syncPatchedLogged{false};
+void* __fastcall h_buildSyncSnapshot(void* model, void* out) {
+    void* ret = o_buildSyncSnapshot ? o_buildSyncSnapshot(model, out) : out;
+    if (!ent_on() || !out || !g_gvStrAssign) return ret;
+    const auto* s = static_cast<const MsvcString*>(out);
+    const size_t origSize = s->size;
+    if (!origSize || origSize >= (1u << 20)) return ret;
+    const char* raw = s->data();
+    if (!raw) return ret;
+    std::string patched;
+    if (patch_screensaver_sync_json(std::string_view(raw, origSize), patched)) {
+        g_gvStrAssign(out, patched.data(), patched.size());
+        if (!g_syncPatchedLogged.exchange(true, std::memory_order_relaxed)) {
+            uu_log("entitlement: patched screensaver in sync snapshot (%zu -> %zu bytes)",
+                   origSize, patched.size());
+        }
+    }
+    return ret;
+}
+
 // ---- feature_entitlement_rule.cpp ----------------------------------------
 
 // feature_enabled_entitlement(out, rule, feature, device_ctx)
@@ -162,7 +355,9 @@ void* __fastcall h_featureCheck(void* out, void* rule, unsigned int feature, uns
 }  // namespace
 
 void install(uintptr_t base, const ver::EntSet& E, hookset::IRecorder& rec) {
-    if (!E.memberInfoApplyRva && !E.qualityCheckRva) {
+    if (!E.memberInfoApplyRva && !E.qualityCheckRva
+        && !E.screensaverCustomAllowedRva && !E.screensaverPresetAllowedRva
+        && !E.entitlementSyncSnapshotRva) {
         uu_log("entitlement: no offsets for this build, skip");
         return;
     }
@@ -201,6 +396,22 @@ void install(uintptr_t base, const ver::EntSet& E, hookset::IRecorder& rec) {
     if (E.bitrateLimitRva)
         hookset::install_at(at(E.bitrateLimitRva), "entBitrateLimit", "rva",
                             (void*)h_bitrateLimit, (void**)&o_bitrateLimit, rec);
+    if (E.screensaverCustomAllowedRva)
+        hookset::install_at(at(E.screensaverCustomAllowedRva), "entScreensaverCustom", "rva",
+                            (void*)h_screensaverCustom, (void**)&o_screensaverCustom, rec);
+    if (E.screensaverPresetAllowedRva)
+        hookset::install_at(at(E.screensaverPresetAllowedRva), "entScreensaverPreset", "rva",
+                            (void*)h_screensaverPreset, (void**)&o_screensaverPreset, rec);
+    if (E.entitlementSyncSnapshotRva) {
+        void* fn = at(E.entitlementSyncSnapshotRva);
+        g_gvStrAssign = resolve_gv_str_assign(static_cast<const unsigned char*>(fn));
+        if (g_gvStrAssign) {
+            hookset::install_at(fn, "entSyncSnapshot", "rva",
+                                (void*)h_buildSyncSnapshot, (void**)&o_buildSyncSnapshot, rec);
+        } else {
+            uu_log("entSyncSnapshot: failed to resolve target std::string::assign, skip");
+        }
+    }
     uu_log("entitlement: hooks installed (member=%d entitlements=%d)",
            (int)cfg::g_unlockMember.load(), (int)cfg::g_bypassEntitlement.load());
 }

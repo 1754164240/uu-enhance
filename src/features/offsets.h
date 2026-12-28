@@ -15,6 +15,10 @@ namespace ver {
 //   - DesktopButton setEnabled 0x72C5C0，DeviceDetailPresenter::isToolEnabled 0xB7EF80
 //   - login_model 会员字段偏移（+0x7F0/+0x868/+0x870/+0x874/+0x8B4）未变，memberApply 距 memberType 仍为 0xC90
 //   - 16 字节 Decision 布局（+0/+4/+8/+12）未变（allow @ 0xD4D0A0 / deny @ 0xD4D230 / fallback @ 0xD4D720）
+//   - 隐私壁纸判定（video_entitlement_rule.cpp）：isCustomScreensaverAllowed @ 0x1184270、
+//     isPresetScreensaverAllowed @ 0x11842D0（均为 ScreensaverConstraint 判定，特征码唯一命中）
+//   - 同步快照构造（user_entitlement_model.cpp）：buildSyncSnapshot @ 0x10B5AB0（构造发往被控端的
+//     ConnectOptions / UserEntitlementSyncRequest 明文 entitlement_data JSON，特征码唯一命中）
 // 4.52.0.7792 定位（SizeOfImage=0x4D98000）：16 个钩子函数与 4.51.0/4.50.0/4.49.0 代码等价，
 //   全部通过 scripts/gen_sigs.py 唯一命中，且逐项反汇编核验通过：
 //   - HomePageContent 次虚表（this+0x30）@ 0x41C24E8，槽 +0xF0 -> thunk 0xCA423 -> isControlled 0x2F6E80（[rcx+0x10A]）
@@ -158,6 +162,11 @@ struct EntSet {
     // video_entitlement_rule.cpp: 帧率/码率上限收敛（返回请求值 = 不降级）
     uintptr_t refreshRateLimitRva;
     uintptr_t bitrateLimitRva;
+    // video_entitlement_rule.cpp: 隐私壁纸（screensaver, feature=8）自定义与预设放行判定
+    uintptr_t screensaverCustomAllowedRva;
+    uintptr_t screensaverPresetAllowedRva;
+    // user_entitlement_model.cpp: buildSyncSnapshot（构造同步给被控端的 entitlement_data JSON）
+    uintptr_t entitlementSyncSnapshotRva;
     uintptr_t imageSize;
 };
 
@@ -166,21 +175,25 @@ inline const EntSet kEnt[] = {
     { L"4.53.0.8416",
       0x9549B0, 0x953D20, 0x953D00, 0x9553E0, 0x955400,
       0x1183530, 0x1183830, 0x11825F0, 0xD4D3A0, 0x1184810, 0x1182D30,
+      0x1184270, 0x11842D0, 0x10B5AB0,
       0x4DA5000 },
     // GameViewer 4.52.0.7792  SizeOfImage=0x4D98000
     { L"4.52.0.7792",
       0x94D550, 0x94C8C0, 0x94C8A0, 0x94DF80, 0x94DFA0,
       0x117C460, 0x117C760, 0x117B520, 0xD46030, 0x117D740, 0x117BC60,
+      0, 0, 0,
       0x4D98000 },
     // GameViewer 4.51.0.7252  SizeOfImage=0x4C9B000
     { L"4.51.0.7252",
       0x93A760, 0x939AD0, 0x939AB0, 0x93B190, 0x93B1B0,
       0x1153E30, 0x1154130, 0x1152EF0, 0xD2BA00, 0x1155110, 0x1153630,
+      0, 0, 0,
       0x4C9B000 },
     // GameViewer 4.50.0.6652  SizeOfImage=0x4C1C000
     { L"4.50.0.6652",
       0x938790, 0x937B00, 0x937AE0, 0x9391C0, 0x9391E0,
       0x11137A0, 0x1113AA0, 0x1112860, 0xD1ED80, 0x1114A80, 0x1112FA0,
+      0, 0, 0,
       0x4C1C000 },
     // GameViewer 4.49.0.6162  SizeOfImage=0x4C12000
     { L"4.49.0.6162",
@@ -195,6 +208,9 @@ inline const EntSet kEnt[] = {
       0x0D189D0,  // feature_enabled_entitlement(out, rule, feature, device_ctx)
       0x110DE70,  // screen_refresh_rate_limit(rule, fps, device_ctx) -> fps
       0x110C390,  // screen_custom_bitrate_limit(rule, service_mbps, ctx) -> mbps
+      0,          // screensaverCustomAllowed（旧版走特征码兜底，缺失跳过）
+      0,          // screensaverPresetAllowed（旧版走特征码兜底，缺失跳过）
+      0,          // entitlementSyncSnapshot（旧版走特征码兜底，缺失跳过）
       0x4C12000 },
 };
 

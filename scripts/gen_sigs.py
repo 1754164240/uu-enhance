@@ -2,8 +2,9 @@
 """生成/校验 ver::sigpat 特征码。
 
 用法：
-  # 重建 src/features/signatures.h（需要两个已知版本做交叉验证，任一方差异字节会被通配）
-  python3 scripts/gen_sigs.py emit --a <4.49.0.exe> --b <4.50.0.exe> -o src/features/signatures.h
+  # 重建 src/features/signatures.h（需要两个已知版本做交叉验证，任一方差异字节会被通配；
+  # --v453 用于同时生成 4.53+ 新增的隐私壁纸特征码，未传时若 -o 已包含则保留原值并警告）
+  python3 scripts/gen_sigs.py emit --a <4.49.0.exe> --b <4.50.0.exe> --v453 <4.53.0.exe> -o src/features/signatures.h
 
   # 校验任意 exe：把 signatures.h 里的模式扫一遍，打印每个 hook 的 RVA（应唯一命中）
   python3 scripts/gen_sigs.py check --exe <new.exe>
@@ -41,6 +42,13 @@ TARGETS = {
     'featureCheck':      (0x0D189D0, 0xD1ED80, 'kFeatureCheck',   'feature_enabled_entitlement'),
     'fpsLimit':          (0x110DE70, 0x1114A80, 'kFpsLimit',      'screen_refresh_rate_limit'),
     'bitrateLimit':      (0x110C390, 0x1112FA0, 'kBitrateLimit',  'screen_custom_bitrate_limit'),
+}
+
+# 4.53.0+ 新增目标：name -> (4.53.0 RVA, C++ 常量名, 说明)
+TARGETS_453 = {
+    'screensaverCustom': (0x1184270, 'kScreensaverCustomAllowed', 'screensaver_custom_allowed'),
+    'screensaverPreset': (0x11842D0, 'kScreensaverPresetAllowed', 'screensaver_preset_allowed'),
+    'entSyncSnapshot':   (0x10B5AB0, 'kEntitlementSyncSnapshot',  'user_entitlement_sync_snapshot'),
 }
 
 
@@ -178,6 +186,43 @@ def cmd_emit(args):
                 f'// {desc}（4.49.0 RVA 0x{ra:X} / 4.50.0 RVA 0x{rb:X}，定值 {fixed} 字节）',
                 f'inline constexpr const char* {cname} =',
                 f'    "{fmt(pat)}";']
+    if args.v453:
+        c = PE(args.v453)
+        for key, (rc, cname, desc) in TARGETS_453.items():
+            pat = build(c, rc)
+            sc = scan(c, pat)
+            ok = len(sc) == 1 and sc[0] == rc
+            bad |= not ok
+            fixed = sum(1 for x in pat if x is not None)
+            print(f'{key:18s} fixed={fixed:3d} v453={[hex(x) for x in sc][:2]} '
+                  f'{"OK" if ok else "*** FAIL"}')
+            out += ['',
+                    f'// {desc}（4.53.0 RVA 0x{rc:X}，定值 {fixed} 字节）',
+                    f'inline constexpr const char* {cname} =',
+                    f'    "{fmt(pat)}";']
+    else:
+        existing = {}
+        if args.o:
+            try:
+                old_src = open(args.o, encoding='utf-8').read()
+                for m in re.finditer(
+                        r'(//[^\n]*\n)?inline constexpr const char\* (\w+)\s*=\s*\n\s*"([^"]+)";',
+                        old_src):
+                    existing[m.group(2)] = (m.group(1) or '', m.group(3))
+            except FileNotFoundError:
+                pass
+        missing = [cname for _, (_, cname, _) in TARGETS_453.items() if cname not in existing]
+        if missing:
+            print(f'ERROR: 未提供 --v453，且输出文件缺少 4.53+ 特征码: {", ".join(missing)}',
+                  file=sys.stderr)
+            return 1
+        print('WARNING: 未提供 --v453，已从现有输出文件保留 4.53+ 特征码。', file=sys.stderr)
+        for key, (_, cname, desc) in TARGETS_453.items():
+            comment, pat_str = existing[cname]
+            out += ['',
+                    comment.rstrip('\n') if comment else f'// {desc}（保留自已有 signatures.h）',
+                    f'inline constexpr const char* {cname} =',
+                    f'    "{pat_str}";']
     out += ['', '}}  // namespace ver::sigpat', '']
     text = '\n'.join(out)
     if args.o:
@@ -227,6 +272,7 @@ def main():
     e = sub.add_parser('emit')
     e.add_argument('--a', required=True, help='已知版本 exe（4.49.0.6162）')
     e.add_argument('--b', required=True, help='另一个已知版本 exe（4.50.0.6652）')
+    e.add_argument('--v453', help='可选 4.53.0+ exe（用于生成 4.53+ 新增目标特征码）')
     e.add_argument('-o', help='输出头文件')
     e.set_defaults(func=cmd_emit)
     c = sub.add_parser('check')

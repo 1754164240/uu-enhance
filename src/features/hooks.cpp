@@ -163,6 +163,13 @@ static void resolve_ent(const resolver::ModRange& r, uintptr_t base, ver::EntSet
     if (E.featureCheckRva && !pin_rva(r, base, "entFeatureCheck", ver::sigpat::kFeatureCheck, 0, &E.featureCheckRva)) E.featureCheckRva = 0;
     if (E.refreshRateLimitRva && !pin_rva(r, base, "entRefreshRateLimit", ver::sigpat::kFpsLimit, 0, &E.refreshRateLimitRva)) E.refreshRateLimitRva = 0;
     if (E.bitrateLimitRva && !pin_rva(r, base, "entBitrateLimit", ver::sigpat::kBitrateLimit, 0, &E.bitrateLimitRva)) E.bitrateLimitRva = 0;
+    // 隐私壁纸判定与同步快照（4.53+ 引入表值，旧版填 0 时同样尝试特征码定位，缺失则优雅跳过）
+    if (!pin_rva(r, base, "entScreensaverCustom", ver::sigpat::kScreensaverCustomAllowed, 0, &E.screensaverCustomAllowedRva))
+        E.screensaverCustomAllowedRva = 0;
+    if (!pin_rva(r, base, "entScreensaverPreset", ver::sigpat::kScreensaverPresetAllowed, 0, &E.screensaverPresetAllowedRva))
+        E.screensaverPresetAllowedRva = 0;
+    if (!pin_rva(r, base, "entSyncSnapshot", ver::sigpat::kEntitlementSyncSnapshot, 0, &E.entitlementSyncSnapshotRva))
+        E.entitlementSyncSnapshotRva = 0;
 }
 
 void install_hooks(uintptr_t base) {
@@ -175,8 +182,9 @@ void install_hooks(uintptr_t base) {
     // 未知版本也继续：下面靠特征码现场定位，定位不全再放弃
     ver::VerSet V = Vp;
     const ver::EntSet* Ep = ver::pick_ent(vs.c_str());
-    ver::EntSet E = Ep ? *Ep : ver::kEnt[0];
-    if (!Ep) uu_log("entitlement: version not in table, will resolve by signature");
+    const bool useSig = (Ep != nullptr) || !g_verKnown;
+    ver::EntSet E = Ep ? *Ep : (useSig ? ver::kEnt[0] : ver::EntSet{});
+    if (!Ep && useSig) uu_log("entitlement: version not in table, will resolve by signature");
 
     resolver::ModRange r{};
     resolver::get_ranges((HMODULE)base, r);
@@ -188,7 +196,6 @@ void install_hooks(uintptr_t base) {
     }
     // 4.49+ / 未知版本走「表值校验 + 特征码兜底」；更老的版本（4.40/4.42.1）没有会员权益那套代码，
     // 继续信版本表（当年逐项手工核对过），但要先过 SizeOfImage 守卫。
-    const bool useSig = (Ep != nullptr) || !g_verKnown;
     if (!useSig && r.img_end - r.img_beg != V.imageSize) {
         uu_log("GameViewer: SizeOfImage mismatch (0x%llX != 0x%llX), refusing",
                (unsigned long long)(r.img_end - r.img_beg), (unsigned long long)V.imageSize);
@@ -248,8 +255,8 @@ void install_hooks(uintptr_t base) {
                             (void*)h_toolEnabled436, (void**)&o_toolEnabled436, rec);
     hookset::install_at((void*)(base + V.deviceSceneRenderRva), "deviceDesktopControlAllowed", "rva",
                         (void*)h_deviceSceneRender436, (void**)&o_deviceSceneRender436, rec);
-    // 会员状态伪装 + 权益判定放行
-    entitlement::install(base, E, rec);
+    // 会员状态伪装 + 权益判定放行（仅 4.49+ 与未知版本）
+    if (useSig) entitlement::install(base, E, rec);
     uu_log("install_hooks done");
 }
 

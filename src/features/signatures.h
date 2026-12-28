@@ -68,4 +68,16 @@ inline constexpr const char* kFpsLimit =
 inline constexpr const char* kBitrateLimit =
     "48 89 5C 24 08 48 89 6C 24 18 56 57 41 54 41 56 41 57 48 81 EC 50 01 00 00 45 8B F8 4C 63 F2 48 8B E9";
 
+// screensaver_custom_allowed（4.53.0 RVA 0x1184270，定值 33 字节）
+inline constexpr const char* kScreensaverCustomAllowed =
+    "48 83 EC 28 48 8B D1 48 83 C1 68 E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 84 C0 74 ?? B0 01 48 83 C4 28 C3 80 7A 60 00 75 ?? 32 C0";
+
+// screensaver_preset_allowed（4.53.0 RVA 0x11842D0，定值 32 字节）
+inline constexpr const char* kScreensaverPresetAllowed =
+    "48 89 5C 24 08 57 48 83 EC 30 48 8B D9 48 8B FA 48 83 C1 68 E8 ?? ?? ?? ?? 0F 10 02 48 8D 54 24 20 48 8B C8";
+
+// user_entitlement_sync_snapshot（4.53.0 RVA 0x10B5AB0，定值 32 字节）
+inline constexpr const char* kEntitlementSyncSnapshot =
+    "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 48 89 54 24 10 57 41 56 41 57 48 81 EC 50 01 00 00";
+
 }}  // namespace ver::sigpat
